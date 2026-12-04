@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "Alexa",
+  "description": "Standalone native Kotlin Android AI Voice Assistant with instant offline Hindi, Hinglish, and English controls, optional direct Gemini REST AI, calling, alarms, and Accessibility UI automation.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

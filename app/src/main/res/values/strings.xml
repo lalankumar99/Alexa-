@@ -1,3 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">My Application</string>
+    <string name="app_name">Alexa</string>
+    <string name="app_subtitle">Standalone Voice AI</string>
+    <string name="accessibility_service_label">Alexa Voice Automation</string>
+    <string name="accessibility_service_description">Allows Alexa to automate taps, typing, scrolling, screenshots, lock screen, notifications, and Android 10+ settings toggles hands-free.</string>
+
+    <!-- Language Toggle -->
+    <string name="lang_hindi_short">HI</string>
+    <string name="lang_english_short">EN</string>
+    <string name="lang_toggle_desc">Switch recognition and voice language between Hindi and English</string>
+
+    <!-- Voice Orb & States -->
+    <string name="orb_content_desc">Tap to start or stop voice listening</string>
+    <string name="status_idle_hi">सुनने के लिए टैप करें • Tap to Speak</string>
+    <string name="status_idle_en">Tap the orb to speak a command</string>
+    <string name="status_listening_hi">सुन रहा हूँ… बोलिए</string>
+    <string name="status_listening_en">Listening… speak now</string>
+    <string name="status_processing">Processing command…</string>
+    <string name="status_speaking">Speaking response…</string>
+    <string name="transcript_placeholder_hi">Try: "Torch on karo", "Subah 6 baje ka alarm lagao", "YouTube par Lo-Fi search karo"</string>
+    <string name="transcript_placeholder_en">Try: "Turn on flashlight", "Set 5 minute timer", "Search YouTube for Lo-Fi music"</string>
+
+    <!-- Engine Mode -->
+    <string name="engine_offline">Offline Engine</string>
+    <string name="engine_hybrid">Gemini + Offline</string>
+
+    <!-- Setup & API Key Collapsible Drawer -->
+    <string name="setup_panel_title">Setup, Permissions &amp; Gemini AI</string>
+    <string name="setup_panel_toggle_desc">Expand or collapse setup and API key panel</string>
+    <string name="badge_ready">Ready</string>
+    <string name="badge_needed">Action Needed</string>
+    <string name="badge_active">Active</string>
+    <string name="badge_off">Off</string>
+    <string name="btn_grant_permissions">Grant Runtime Permissions</string>
+    <string name="btn_accessibility_settings">Enable Accessibility Service</string>
+    <string name="btn_write_settings">Allow Modify System Settings</string>
+    <string name="label_permissions">Voice, Contacts, Call &amp; Camera</string>
+    <string name="label_accessibility">Accessibility Automation</string>
+    <string name="label_write_settings">System Brightness Control</string>
+    <string name="api_key_section_title">Optional Gemini API Key (gemini-2.5-flash)</string>
+    <string name="api_key_hint">Paste Gemini API key (leave empty for 100% offline)</string>
+    <string name="btn_save_key">Save Key</string>
+    <string name="btn_clear_key">Clear</string>
+    <string name="api_key_saved_note">Key saved locally. Complex commands use Gemini with automatic offline fallback.</string>
+    <string name="api_key_offline_note">Running 100% offline with built-in Hindi, Hinglish &amp; English rules.</string>
+
+    <!-- Quick Chips & Manual Input -->
+    <string name="quick_commands_title">Quick Commands</string>
+    <string name="manual_input_hint">Type a command in Hindi, Hinglish, or English…</string>
+    <string name="btn_send_desc">Run typed command</string>
+    <string name="btn_mic_stop">Stop Listening</string>
+    <string name="btn_mic_start">Listen</string>
+
+    <!-- Tabs: History / Favorites / Live Log -->
+    <string name="tab_history">History</string>
+    <string name="tab_favorites">Favorites</string>
+    <string name="tab_log">Live Log</string>
+    <string name="btn_clear_log">Clear</string>
+    <string name="empty_history_title">No commands yet</string>
+    <string name="empty_history_subtitle">Speak a command, tap a quick chip, or type below to build your replay list.</string>
+    <string name="empty_favorites_title">No favorite commands pinned</string>
+    <string name="empty_favorites_subtitle">Tap the star icon on any command in History to pin it here for one-tap replay.</string>
+    <string name="empty_log_subtitle">Timestamped AssistantService &amp; device execution logs appear here in real time.</string>
+    <string name="action_replay_desc">Replay command</string>
+    <string name="action_favorite_desc">Toggle favorite command</string>
 </resources>
