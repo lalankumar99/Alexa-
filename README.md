@@ -1,6 +1,6 @@
 # Alexa — Standalone Native Android AI Voice Assistant
 
-A 100% standalone native Kotlin Android voice assistant (`com.lalan.alexa`) with **no Python server, no Termux, and no external backend required**.
+A 100% standalone native Kotlin Android voice assistant (`com.lalan.alexa.standalone`) with **no Python server, no Termux, and no external backend required**.
 
 ## Highlights
 
