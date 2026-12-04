@@ -102,4 +102,31 @@ class CommandBrainTest {
         val directWakeCmd = CommandBrain.parseOffline("एलेक्सा टॉर्च चालू करो", "hi-IN")
         assertEquals("FLASHLIGHT_ON", directWakeCmd.actions.first().value)
     }
+
+    @Test
+    fun `parses clear history default assistant and voice tuning commands`() {
+        val clearHi = CommandBrain.parseOffline("पुरानी हिस्ट्री डिलीट करो", "hi-IN")
+        assertEquals("CLEAR_HISTORY", clearHi.actions.first().type)
+
+        val clearEn = CommandBrain.parseOffline("Clear all history", "en-IN")
+        assertEquals("CLEAR_HISTORY", clearEn.actions.first().type)
+
+        val defaultAssist = CommandBrain.parseOffline("डिफ़ॉल्ट वॉइस असिस्टेंट सेटिंग खोलो", "hi-IN")
+        assertEquals("DEVICE_SETTING", defaultAssist.actions.first().type)
+        assertEquals("DEFAULT_ASSISTANT", defaultAssist.actions.first().value)
+
+        val repeat = CommandBrain.parseOffline("दोबारा बोलो", "hi-IN")
+        assertEquals("REPEAT_LAST", repeat.actions.first().type)
+
+        val stop = CommandBrain.parseOffline("चुप हो जाओ", "hi-IN")
+        assertEquals("STOP_SPEAKING", stop.actions.first().type)
+
+        val slow = CommandBrain.parseOffline("धीरे बोलो", "hi-IN")
+        assertEquals("VOICE_CONTROL", slow.actions.first().type)
+        assertEquals("SLOWER", slow.actions.first().value)
+
+        val nextVoice = CommandBrain.parseOffline("आवाज़ बदलो", "hi-IN")
+        assertEquals("VOICE_CONTROL", nextVoice.actions.first().type)
+        assertEquals("NEXT_VOICE", nextVoice.actions.first().value)
+    }
 }

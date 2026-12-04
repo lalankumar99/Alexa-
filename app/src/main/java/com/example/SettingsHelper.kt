@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.NotificationManager
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -37,6 +38,40 @@ object SettingsHelper {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         safeStartActivity(context, intent)
+    }
+
+    fun isDefaultAssistant(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = context.getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                return rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+            }
+        }
+        val current = Settings.Secure.getString(context.contentResolver, "assistant").orEmpty()
+        return current.contains(context.packageName)
+    }
+
+    fun createDefaultAssistantRoleIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = context.getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && !rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                return rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
+            }
+        }
+        return null
+    }
+
+    fun openDefaultAssistantSettings(context: Context): Boolean {
+        return safeStartActivity(
+            context,
+            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) || safeStartActivity(
+            context,
+            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) || safeStartActivity(
+            context,
+            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     fun executeSetting(
@@ -121,6 +156,13 @@ object SettingsHelper {
             "LANGUAGE" -> openSettingsScreen(context, Settings.ACTION_LOCALE_SETTINGS, "Opened Language settings.")
             "ABOUT_PHONE" -> openSettingsScreen(context, Settings.ACTION_DEVICE_INFO_SETTINGS, "Opened About Phone.")
             "MAIN_SETTINGS" -> openSettingsScreen(context, Settings.ACTION_SETTINGS, "Opened Android Settings.")
+            "DEFAULT_ASSISTANT" -> {
+                val ok = openDefaultAssistantSettings(context)
+                SettingExecutionResult(
+                    ok,
+                    if (ok) "Opened Default Voice Assistant settings." else "Could not open Default Assistant settings."
+                )
+            }
 
             else -> SettingExecutionResult(false, "Unknown device setting: $key")
         }

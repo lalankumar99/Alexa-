@@ -41,9 +41,22 @@
     <string name="btn_grant_permissions">Grant Runtime Permissions</string>
     <string name="btn_accessibility_settings">Enable Accessibility Service</string>
     <string name="btn_write_settings">Allow Modify System Settings</string>
+    <string name="btn_default_assistant">Set Alexa as Default Voice Assistant</string>
     <string name="label_permissions">Voice, Contacts, Call &amp; Camera</string>
     <string name="label_accessibility">Accessibility Automation</string>
     <string name="label_write_settings">System Brightness Control</string>
+    <string name="label_default_assistant">Default Digital Assistant App</string>
+
+    <!-- Voice Studio & Natural Speech Controls -->
+    <string name="voice_studio_title">Voice Studio &amp; Natural Speech</string>
+    <string name="voice_studio_toggle_desc">Expand or collapse voice tuning studio</string>
+    <string name="btn_switch_voice">Switch HD Voice</string>
+    <string name="btn_test_voice">Test Voice</string>
+    <string name="label_pitch">Voice Tone (Pitch)</string>
+    <string name="label_speed">Speaking Pace (Speed)</string>
+    <string name="label_continuous_chat">Auto-Listen After Reply</string>
+    <string name="btn_clear_history">Clear History</string>
+    <string name="btn_clear_favorites">Clear Favorites</string>
     <string name="api_key_section_title">Optional Gemini API Key (gemini-2.5-flash)</string>
     <string name="api_key_hint">Paste Gemini API key (leave empty for 100% offline)</string>
     <string name="btn_save_key">Save Key</string>

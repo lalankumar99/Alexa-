@@ -59,7 +59,12 @@ Allowed ACTION_TYPE values:
 - WAIT (value: milliseconds like "1200")
 - CALL_CONTACT (value: contact name or phone number)
 - ANSWER_CALL (value: "")
-- DEVICE_SETTING (value: one of FLASHLIGHT_ON, FLASHLIGHT_OFF, VOLUME_UP, VOLUME_DOWN, VOLUME_MAX, VOLUME_MUTE, VOLUME_SILENT, VOLUME_VIBRATE, VOLUME_RING, BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_MAX, BRIGHTNESS_MIN, BRIGHTNESS_AUTO, WIFI, BLUETOOTH, MOBILE_DATA, HOTSPOT, AIRPLANE_MODE, LOCATION, BATTERY_SAVER, DARK_MODE, DISPLAY, SOUND, STORAGE, APPS, SECURITY, DATE_TIME, LANGUAGE, ABOUT_PHONE, MAIN_SETTINGS, ALARM, TIMER; extra: optional "ON"/"OFF" for toggles, "HH:MM" for ALARM, or seconds like "300" for TIMER)
+- CLEAR_HISTORY (value: "")
+- CLEAR_FAVORITES (value: "")
+- REPEAT_LAST (value: "")
+- STOP_SPEAKING (value: "")
+- VOICE_CONTROL (value: one of NEXT_VOICE, SLOWER, FASTER)
+- DEVICE_SETTING (value: one of FLASHLIGHT_ON, FLASHLIGHT_OFF, VOLUME_UP, VOLUME_DOWN, VOLUME_MAX, VOLUME_MUTE, VOLUME_SILENT, VOLUME_VIBRATE, VOLUME_RING, BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_MAX, BRIGHTNESS_MIN, BRIGHTNESS_AUTO, WIFI, BLUETOOTH, MOBILE_DATA, HOTSPOT, AIRPLANE_MODE, LOCATION, BATTERY_SAVER, DARK_MODE, DISPLAY, SOUND, STORAGE, APPS, SECURITY, DATE_TIME, LANGUAGE, ABOUT_PHONE, MAIN_SETTINGS, DEFAULT_ASSISTANT, ALARM, TIMER; extra: optional "ON"/"OFF" for toggles, "HH:MM" for ALARM, or seconds like "300" for TIMER)
 """
 
     suspend fun process(
@@ -249,6 +254,66 @@ Allowed ACTION_TYPE values:
         }
         val lower = original.lowercase(Locale.ROOT)
         val hindi = hindiHint || containsDevanagari(original) || looksHinglish(lower)
+
+        // 0b. Speech & Assistant Management Commands (History Clear, Voice Tuning, Repeat, Stop, Default Assistant)
+        if (matchesAny(lower, "history", "हिस्ट्री", "itihas", "इतिहास") &&
+            matchesAny(lower, "delete", "clear", "hatao", "saaf", "saf", "mita", "डिलीट", "साफ", "हटाओ", "मिटा")
+        ) {
+            val reply = if (hindi) {
+                "ठीक है, मैंने आपकी सारी पुरानी हिस्ट्री डिलीट कर दी है।"
+            } else {
+                "All done. I've cleared your entire command history."
+            }
+            return CommandPlan(reply, listOf(AssistantAction("CLEAR_HISTORY")))
+        }
+
+        if (matchesAny(lower, "favorite", "favourite", "फेवरेट") &&
+            matchesAny(lower, "delete", "clear", "hatao", "saaf", "डिलीट", "साफ", "हटाओ")
+        ) {
+            val reply = if (hindi) {
+                "जी, मैंने सारे फेवरेट कमांड हटा दिए हैं।"
+            } else {
+                "Done. All favorite commands have been cleared."
+            }
+            return CommandPlan(reply, listOf(AssistantAction("CLEAR_FAVORITES")))
+        }
+
+        if (matchesAny(
+                lower,
+                "default assistant", "default voice", "default app", "digital assistant",
+                "डिफ़ॉल्ट असिस्टेंट", "डिफॉल्ट असिस्टेंट", "डिफ़ॉल्ट वॉइस", "डिफॉल्ट वॉइस", "डिफ़ॉल्ट ऐप"
+            )
+        ) {
+            val reply = if (hindi) {
+                "डिफ़ॉल्ट वॉइस असिस्टेंट सेटिंग खोल रही हूँ — वहाँ एलेक्सा को चुन लें।"
+            } else {
+                "Opening Default Voice Assistant settings so you can choose Alexa."
+            }
+            return CommandPlan(reply, listOf(AssistantAction("DEVICE_SETTING", "DEFAULT_ASSISTANT")))
+        }
+
+        if (matchesAny(lower, "dobara bolo", "phir se bolo", "repeat", "say that again", "दोबारा बोलो", "फिर से बोलो")) {
+            return CommandPlan("", listOf(AssistantAction("REPEAT_LAST")))
+        }
+
+        if (matchesAny(lower, "chup ho jao", "chup raho", "stop speaking", "quiet", "चुप हो जाओ", "बोलना बंद")) {
+            return CommandPlan("", listOf(AssistantAction("STOP_SPEAKING")))
+        }
+
+        if (matchesAny(lower, "awaz badlo", "aawaz badlo", "voice badlo", "change voice", "next voice", "आवाज बदलो", "आवाज़ बदलो")) {
+            val reply = if (hindi) "ठीक है, मैं अपनी आवाज़ बदल रही हूँ।" else "Switching to the next voice now."
+            return CommandPlan(reply, listOf(AssistantAction("VOICE_CONTROL", "NEXT_VOICE")))
+        }
+
+        if (matchesAny(lower, "dheere bolo", "dhire bolo", "speak slow", "slower", "धीरे बोलो")) {
+            val reply = if (hindi) "जी, अब मैं थोड़ा धीरे और आराम से बोलूँगी।" else "Sure, I'll speak a little more slowly."
+            return CommandPlan(reply, listOf(AssistantAction("VOICE_CONTROL", "SLOWER")))
+        }
+
+        if (matchesAny(lower, "tez bolo", "jaldi bolo", "speak fast", "faster", "तेज बोलो", "तेज़ बोलो")) {
+            val reply = if (hindi) "जी, अब मैं थोड़ा तेज़ बोलूँगी।" else "Sure, I'll speak a bit faster."
+            return CommandPlan(reply, listOf(AssistantAction("VOICE_CONTROL", "FASTER")))
+        }
 
         // 1. Answer Incoming Call
         if (matchesAny(

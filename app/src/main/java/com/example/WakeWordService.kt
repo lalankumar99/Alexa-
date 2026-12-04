@@ -18,8 +18,6 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -32,7 +30,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class WakeWordService : Service(), TextToSpeech.OnInitListener {
+class WakeWordService : Service() {
 
     companion object {
         const val ACTION_START = "com.example.action.WAKE_START"
@@ -84,13 +82,11 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private lateinit var store: CommandStore
+    private lateinit var voiceEngine: VoiceEngine
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
     private var speechRecognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady: Boolean = false
-    private var isSpeaking: Boolean = false
     private var isPaused: Boolean = false
     private var isRecognizerActive: Boolean = false
     private var awakeUntilMs: Long = 0L
@@ -101,7 +97,16 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         super.onCreate()
         store = CommandStore(this)
         createNotificationChannel()
-        tts = TextToSpeech(this, this)
+        voiceEngine = VoiceEngine(
+            context = this,
+            store = store,
+            onStartSpeaking = {},
+            onFinishedSpeaking = {
+                if (isRunning && !isPaused) {
+                    scheduleRestart(350L)
+                }
+            }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -120,13 +125,13 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             }
             ACTION_RESUME -> {
                 isPaused = false
+                voiceEngine.applySettings(store.getLocaleTag())
                 updateState("Standby — Say \"Alexa\"")
                 scheduleRestart(450L)
                 return START_STICKY
             }
         }
 
-        // Verify microphone permission before starting foreground microphone service (Android 14+ requirement)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
@@ -146,6 +151,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         isRunning = true
         isPaused = false
         store.setWakeWordEnabled(true)
+        voiceEngine.applySettings(store.getLocaleTag())
         updateState("Standby — Say \"Alexa\"")
         emitLog("Background Alexa wake-word listener started.")
         scheduleRestart(300L)
@@ -161,53 +167,15 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         cancelRecognizer()
         speechRecognizer?.destroy()
         speechRecognizer = null
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
+        voiceEngine.shutdown()
         serviceScope.cancel()
         currentStateLabel = "Off"
         mainHandler.post { onStatusChanged?.invoke(false, "Off") }
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            ttsReady = true
-            configureTtsLanguage(store.getLocaleTag())
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    isSpeaking = true
-                }
-
-                override fun onDone(utteranceId: String?) {
-                    isSpeaking = false
-                    if (isRunning && !isPaused) {
-                        scheduleRestart(350L)
-                    }
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    isSpeaking = false
-                    if (isRunning && !isPaused) {
-                        scheduleRestart(500L)
-                    }
-                }
-            })
-        }
-    }
-
-    private fun configureTtsLanguage(localeTag: String) {
-        if (!ttsReady) return
-        val locale = Locale.forLanguageTag(localeTag)
-        val res = tts?.setLanguage(locale)
-        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            tts?.setLanguage(Locale("en", "IN"))
-        }
-    }
-
     private fun scheduleRestart(delayMs: Long) {
         mainHandler.removeCallbacks(restartRunnable)
-        if (!isRunning || isPaused || isSpeaking) return
+        if (!isRunning || isPaused || voiceEngine.isSpeaking) return
         mainHandler.postDelayed(restartRunnable, delayMs)
     }
 
@@ -258,7 +226,6 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
-                        // Fast visual cue in notification when wake word is detected early
                         val partial = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
@@ -276,7 +243,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startListeningLoop() {
-        if (!isRunning || isPaused || isSpeaking || isRecognizerActive) return
+        if (!isRunning || isPaused || voiceEngine.isSpeaking || isRecognizerActive) return
         val recognizer = ensureRecognizer()
         if (recognizer == null) {
             emitLog("SpeechRecognizer unavailable for background wake word.")
@@ -313,7 +280,6 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         val now = System.currentTimeMillis()
         val isAwakeWindow = now <= awakeUntilMs
 
-        // Check all recognition hypotheses for "Alexa" / "एलेक्सा"
         var wakeTriggered = false
         var extractedCommand = ""
         for (candidate in matches) {
@@ -326,7 +292,6 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
 
         if (wakeTriggered && extractedCommand.isEmpty()) {
-            // User called "Alexa" / "एलेक्सा" alone -> wake up and wait for next spoken command
             awakeUntilMs = now + AWAKE_WINDOW_MS
             val hindi = store.getLocaleTag().lowercase(Locale.ROOT).startsWith("hi")
             val prompt = if (hindi) "जी बोलिए, मैं सुन रही हूँ।" else "Yes, I'm listening."
@@ -362,30 +327,70 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
         val localeTag = store.getLocaleTag()
         val apiKey = store.getApiKey()
+        val hindi = localeTag.lowercase(Locale.ROOT).startsWith("hi")
 
         serviceScope.launch {
             val plan = CommandBrain.process(command, apiKey, localeTag)
-            store.addHistory(command, "wake/${plan.source}", timeFormat.format(Date()))
+            val isHistoryClear = plan.actions.any { it.type == "CLEAR_HISTORY" }
+            if (!isHistoryClear) {
+                store.addHistory(command, "wake/${plan.source}", timeFormat.format(Date()))
+            }
             emitLog("[Background Alexa] Plan: ${plan.actions.size} action(s) — \"${plan.speak}\"")
 
-            dispatchActions(plan.actions)
-            speakInBackground(plan.speak)
+            val speechHandled = dispatchActions(plan.actions, hindi)
+            if (!speechHandled && plan.speak.isNotBlank()) {
+                speakInBackground(plan.speak)
+            } else if (!voiceEngine.isSpeaking) {
+                scheduleRestart(500L)
+            }
 
             updateState("Standby — Say \"Alexa\"")
-            if (!ttsReady) {
-                scheduleRestart(900L)
-            }
         }
     }
 
-    private fun dispatchActions(actions: List<AssistantAction>) {
-        if (actions.isEmpty()) return
+    private fun dispatchActions(actions: List<AssistantAction>, hindi: Boolean): Boolean {
+        if (actions.isEmpty()) return false
+        var handledSpeech = false
+        val remaining = mutableListOf<AssistantAction>()
+
+        for (action in actions) {
+            when (action.type.uppercase(Locale.ROOT)) {
+                "CLEAR_HISTORY" -> {
+                    store.clearHistory()
+                    emitLog("[Background] Cleared all command history.")
+                }
+                "CLEAR_FAVORITES" -> {
+                    store.clearFavorites()
+                    emitLog("[Background] Cleared all favorite commands.")
+                }
+                "REPEAT_LAST" -> {
+                    voiceEngine.repeatLast(hindi)
+                    handledSpeech = true
+                }
+                "STOP_SPEAKING" -> {
+                    voiceEngine.stop()
+                    handledSpeech = true
+                }
+                "VOICE_CONTROL" -> {
+                    when (action.value.uppercase(Locale.ROOT)) {
+                        "NEXT_VOICE" -> voiceEngine.cycleNextVoice(store.getLocaleTag())
+                        "SLOWER" -> voiceEngine.adjustRate(-0.10f)
+                        "FASTER" -> voiceEngine.adjustRate(+0.10f)
+                    }
+                }
+                else -> remaining.add(action)
+            }
+        }
+
+        if (remaining.isEmpty()) return handledSpeech
+
         val service = AssistantService.instance
         if (service != null) {
-            service.executeActions(actions)
-            return
+            service.executeActions(remaining)
+            return handledSpeech
         }
-        for (action in actions) {
+
+        for (action in remaining) {
             when (action.type.uppercase(Locale.ROOT)) {
                 "DEVICE_SETTING" -> {
                     val res = SettingsHelper.executeSetting(this, action.value, action.extra)
@@ -407,11 +412,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                     val (_, msg) = CallHelper.answerIncomingCall(this)
                     emitLog("[Background] $msg")
                 }
-                else -> {
-                    emitLog("[Background] ${action.type} requires Accessibility Service to be ON.")
-                }
+                else -> emitLog("[Background] ${action.type} requires Accessibility Service to be ON.")
             }
         }
+        return handledSpeech
     }
 
     private fun speakInBackground(text: String) {
@@ -419,10 +423,9 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             scheduleRestart(400L)
             return
         }
-        if (ttsReady) {
-            isSpeaking = true
-            configureTtsLanguage(store.getLocaleTag())
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wake_reply_${System.currentTimeMillis()}")
+        voiceEngine.applySettings(store.getLocaleTag())
+        if (voiceEngine.isReady) {
+            voiceEngine.speak(text)
         } else {
             scheduleRestart(600L)
         }

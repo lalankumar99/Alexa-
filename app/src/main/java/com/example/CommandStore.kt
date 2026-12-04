@@ -32,6 +32,40 @@ class CommandStore(context: Context) {
         prefs.edit().putBoolean(KEY_WAKE_WORD_ENABLED, enabled).apply()
     }
 
+    fun getVoicePreset(): String = prefs.getString(KEY_VOICE_PRESET, "warm") ?: "warm"
+
+    fun setVoicePreset(presetId: String) {
+        prefs.edit().putString(KEY_VOICE_PRESET, presetId).apply()
+    }
+
+    fun getVoicePitch(): Float = prefs.getFloat(KEY_VOICE_PITCH, 1.05f)
+
+    fun setVoicePitch(pitch: Float) {
+        prefs.edit().putFloat(KEY_VOICE_PITCH, pitch.coerceIn(0.75f, 1.35f)).apply()
+    }
+
+    fun getVoiceRate(): Float = prefs.getFloat(KEY_VOICE_RATE, 0.95f)
+
+    fun setVoiceRate(rate: Float) {
+        prefs.edit().putFloat(KEY_VOICE_RATE, rate.coerceIn(0.75f, 1.35f)).apply()
+    }
+
+    fun getPreferredVoiceName(localeTag: String): String {
+        val key = if (localeTag.startsWith("hi", ignoreCase = true)) KEY_VOICE_HI else KEY_VOICE_EN
+        return prefs.getString(key, "").orEmpty()
+    }
+
+    fun setPreferredVoiceName(localeTag: String, voiceName: String) {
+        val key = if (localeTag.startsWith("hi", ignoreCase = true)) KEY_VOICE_HI else KEY_VOICE_EN
+        prefs.edit().putString(key, voiceName).apply()
+    }
+
+    fun isContinuousMode(): Boolean = prefs.getBoolean(KEY_CONTINUOUS_MODE, false)
+
+    fun setContinuousMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CONTINUOUS_MODE, enabled).apply()
+    }
+
     fun getHistory(): List<CommandHistoryItem> {
         val raw = prefs.getString(KEY_HISTORY, "[]").orEmpty()
         return try {
@@ -114,6 +148,10 @@ class CommandStore(context: Context) {
         return nowFavorited
     }
 
+    fun clearFavorites() {
+        prefs.edit().putString(KEY_FAVORITES, "[]").apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "alexa_standalone_prefs"
         private const val KEY_GEMINI_API = "gemini_api_key"
@@ -121,6 +159,12 @@ class CommandStore(context: Context) {
         private const val KEY_HISTORY = "command_history"
         private const val KEY_FAVORITES = "favorite_commands"
         private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
+        private const val KEY_VOICE_PRESET = "voice_preset"
+        private const val KEY_VOICE_PITCH = "voice_pitch"
+        private const val KEY_VOICE_RATE = "voice_rate"
+        private const val KEY_VOICE_HI = "voice_name_hi"
+        private const val KEY_VOICE_EN = "voice_name_en"
+        private const val KEY_CONTINUOUS_MODE = "continuous_mode"
         private const val MAX_HISTORY = 30
     }
 }

@@ -8,10 +8,9 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.transition.AutoTransition
 import android.transition.TransitionManager
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -22,6 +21,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -37,11 +37,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+class MainActivity : ComponentActivity() {
 
     private lateinit var store: CommandStore
+    private lateinit var voiceEngine: VoiceEngine
 
-    // Views
+    // Core UI
     private lateinit var rootContainer: LinearLayout
     private lateinit var contentContainer: LinearLayout
     private lateinit var tvEngineBadge: TextView
@@ -54,11 +55,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvWakeSubtitle: TextView
     private lateinit var tvWakeBadge: TextView
     private lateinit var btnToggleWakeWord: Button
+
+    // Collapsible Voice Studio Card
+    private lateinit var voiceStudioHeader: LinearLayout
+    private lateinit var voiceStudioBody: LinearLayout
+    private lateinit var ivVoiceStudioChevron: ImageView
+    private lateinit var tvActiveVoiceName: TextView
+    private lateinit var voicePresetsContainer: LinearLayout
+    private lateinit var btnCycleVoice: Button
+    private lateinit var btnTestVoice: Button
+    private lateinit var seekPitch: SeekBar
+    private lateinit var seekSpeed: SeekBar
+    private lateinit var tvPitchValue: TextView
+    private lateinit var tvSpeedValue: TextView
+    private lateinit var rowContinuousMode: LinearLayout
+    private lateinit var tvContinuousBadge: TextView
+
+    // Quick Chips & Manual Input
     private lateinit var quickChipsContainer: LinearLayout
     private lateinit var etManualCommand: EditText
     private lateinit var btnSendCommand: ImageButton
 
-    // Collapsible Setup & API Key Drawer
+    // Collapsible Setup, Permissions, Default Assistant & API Key Drawer
     private lateinit var setupHeader: LinearLayout
     private lateinit var setupBody: LinearLayout
     private lateinit var ivSetupChevron: ImageView
@@ -67,9 +85,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvPermBadge: TextView
     private lateinit var tvAccessibilityBadge: TextView
     private lateinit var tvWriteSettingsBadge: TextView
+    private lateinit var tvDefaultAssistantBadge: TextView
     private lateinit var btnGrantPermissions: Button
     private lateinit var btnOpenAccessibility: Button
     private lateinit var btnOpenWriteSettings: Button
+    private lateinit var btnSetDefaultAssistant: Button
     private lateinit var etApiKey: EditText
     private lateinit var btnSaveApiKey: Button
     private lateinit var btnClearApiKey: Button
@@ -82,6 +102,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var paneHistory: LinearLayout
     private lateinit var paneFavorites: LinearLayout
     private lateinit var paneLog: LinearLayout
+    private lateinit var historyHeaderBar: LinearLayout
+    private lateinit var tvHistoryCount: TextView
+    private lateinit var btnClearHistory: TextView
+    private lateinit var favoritesHeaderBar: LinearLayout
+    private lateinit var tvFavoritesCount: TextView
+    private lateinit var btnClearFavorites: TextView
     private lateinit var historyItemsContainer: LinearLayout
     private lateinit var favoritesItemsContainer: LinearLayout
     private lateinit var emptyHistoryView: LinearLayout
@@ -89,12 +115,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvActivityLog: TextView
     private lateinit var btnClearLog: TextView
 
-    // Speech & TTS
+    // Runtime State
     private var speechRecognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady: Boolean = false
     private var isListening: Boolean = false
     private var isSetupExpanded: Boolean = false
+    private var isVoiceStudioExpanded: Boolean = false
+    private var pendingStartWakeAfterPerm: Boolean = false
     private var activeTab: Int = TAB_HISTORY
 
     private val logLines = ArrayDeque<String>()
@@ -116,7 +142,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private var pendingStartWakeAfterPerm: Boolean = false
+    private val defaultAssistantLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshStatusBadges()
+        val isDef = SettingsHelper.isDefaultAssistant(this)
+        appendLog(
+            if (isDef) "Alexa is now set as the Default Digital Assistant!"
+            else "Returned from Default Assistant selection."
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,14 +161,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         store = CommandStore(this)
         bindViews()
         applyWindowInsets()
+        initVoiceAndSpeech()
         setupListeners()
-        initSpeechAndTts()
 
         etApiKey.setText(store.getApiKey())
         applyLocaleUi(store.getLocaleTag())
+        syncVoiceStudioUi()
         selectTab(TAB_HISTORY)
         renderHistoryAndFavorites()
         refreshStatusBadges()
+        refreshWakeWordCard()
 
         AssistantService.onLogCallback = { message -> appendLog("[Service] $message") }
         AssistantService.onConnectionChanged = { connected ->
@@ -144,12 +181,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             appendLog(message)
             renderHistoryAndFavorites()
         }
-        WakeWordService.onStatusChanged = { _, _ ->
-            refreshWakeWordCard()
-        }
-        refreshWakeWordCard()
+        WakeWordService.onStatusChanged = { _, _ -> refreshWakeWordCard() }
 
-        appendLog("Alexa initialized (${if (store.getApiKey().isNotEmpty()) "Gemini + Offline" else "100% Offline"}). Say \"Alexa\" in background or tap orb.")
+        appendLog("Alexa v1.3 ready (${if (store.getApiKey().isNotEmpty()) "Gemini + Offline" else "100% Offline"}). Natural HD Voice active.")
+        handleAssistLaunchIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAssistLaunchIntent(intent)
     }
 
     override fun onResume() {
@@ -167,9 +208,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         WakeWordService.onStatusChanged = null
         speechRecognizer?.destroy()
         speechRecognizer = null
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
+        voiceEngine.shutdown()
+    }
+
+    private fun handleAssistLaunchIntent(launchIntent: Intent?) {
+        val action = launchIntent?.action
+        val autoListen = launchIntent?.getBooleanExtra(EXTRA_AUTO_LISTEN, false) == true ||
+            action == Intent.ACTION_ASSIST ||
+            action == Intent.ACTION_VOICE_COMMAND ||
+            action == Intent.ACTION_SEARCH_LONG_PRESS
+        if (autoListen) {
+            appendLog("Invoked as Default Voice Assistant — listening…")
+            voiceOrbView.postDelayed({
+                if (!isListening) startVoiceListening()
+            }, 350L)
+        }
     }
 
     private fun bindViews() {
@@ -185,6 +238,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tvWakeSubtitle = findViewById(R.id.tvWakeSubtitle)
         tvWakeBadge = findViewById(R.id.tvWakeBadge)
         btnToggleWakeWord = findViewById(R.id.btnToggleWakeWord)
+
+        voiceStudioHeader = findViewById(R.id.voiceStudioHeader)
+        voiceStudioBody = findViewById(R.id.voiceStudioBody)
+        ivVoiceStudioChevron = findViewById(R.id.ivVoiceStudioChevron)
+        tvActiveVoiceName = findViewById(R.id.tvActiveVoiceName)
+        voicePresetsContainer = findViewById(R.id.voicePresetsContainer)
+        btnCycleVoice = findViewById(R.id.btnCycleVoice)
+        btnTestVoice = findViewById(R.id.btnTestVoice)
+        seekPitch = findViewById(R.id.seekPitch)
+        seekSpeed = findViewById(R.id.seekSpeed)
+        tvPitchValue = findViewById(R.id.tvPitchValue)
+        tvSpeedValue = findViewById(R.id.tvSpeedValue)
+        rowContinuousMode = findViewById(R.id.rowContinuousMode)
+        tvContinuousBadge = findViewById(R.id.tvContinuousBadge)
+
         quickChipsContainer = findViewById(R.id.quickChipsContainer)
         etManualCommand = findViewById(R.id.etManualCommand)
         btnSendCommand = findViewById(R.id.btnSendCommand)
@@ -197,9 +265,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tvPermBadge = findViewById(R.id.tvPermBadge)
         tvAccessibilityBadge = findViewById(R.id.tvAccessibilityBadge)
         tvWriteSettingsBadge = findViewById(R.id.tvWriteSettingsBadge)
+        tvDefaultAssistantBadge = findViewById(R.id.tvDefaultAssistantBadge)
         btnGrantPermissions = findViewById(R.id.btnGrantPermissions)
         btnOpenAccessibility = findViewById(R.id.btnOpenAccessibility)
         btnOpenWriteSettings = findViewById(R.id.btnOpenWriteSettings)
+        btnSetDefaultAssistant = findViewById(R.id.btnSetDefaultAssistant)
         etApiKey = findViewById(R.id.etApiKey)
         btnSaveApiKey = findViewById(R.id.btnSaveApiKey)
         btnClearApiKey = findViewById(R.id.btnClearApiKey)
@@ -211,6 +281,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         paneHistory = findViewById(R.id.paneHistory)
         paneFavorites = findViewById(R.id.paneFavorites)
         paneLog = findViewById(R.id.paneLog)
+        historyHeaderBar = findViewById(R.id.historyHeaderBar)
+        tvHistoryCount = findViewById(R.id.tvHistoryCount)
+        btnClearHistory = findViewById(R.id.btnClearHistory)
+        favoritesHeaderBar = findViewById(R.id.favoritesHeaderBar)
+        tvFavoritesCount = findViewById(R.id.tvFavoritesCount)
+        btnClearFavorites = findViewById(R.id.btnClearFavorites)
         historyItemsContainer = findViewById(R.id.historyItemsContainer)
         favoritesItemsContainer = findViewById(R.id.favoritesItemsContainer)
         emptyHistoryView = findViewById(R.id.emptyHistoryView)
@@ -229,87 +305,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun setupListeners() {
-        btnLangHi.setOnClickListener {
-            store.setLocaleTag("hi-IN")
-            applyLocaleUi("hi-IN")
-            appendLog("Language switched to Hindi / Hinglish (hi-IN).")
-        }
-        btnLangEn.setOnClickListener {
-            store.setLocaleTag("en-IN")
-            applyLocaleUi("en-IN")
-            appendLog("Language switched to English (en-IN).")
-        }
-
-        voiceOrbView.setOnClickListener {
-            if (isListening) {
-                stopVoiceListening()
-            } else {
-                startVoiceListening()
+    private fun initVoiceAndSpeech() {
+        voiceEngine = VoiceEngine(
+            context = this,
+            store = store,
+            onStartSpeaking = {
+                voiceOrbView.setMode(VoiceOrbView.Mode.SPEAKING)
+                tvVoiceStatus.text = getString(R.string.status_speaking)
+            },
+            onFinishedSpeaking = {
+                if (!isListening) {
+                    resetOrbToIdle()
+                    if (store.isContinuousMode() && !isFinishing && !isDestroyed) {
+                        voiceOrbView.postDelayed({
+                            if (!isListening && !voiceEngine.isSpeaking && store.isContinuousMode()) {
+                                startVoiceListening()
+                            }
+                        }, 550L)
+                    }
+                }
             }
+        )
+        voiceEngine.setOnReadyListener {
+            syncVoiceStudioUi()
+            appendLog("VoiceEngine ready: ${voiceEngine.activeVoiceDisplayName}")
         }
 
-        btnToggleWakeWord.setOnClickListener { toggleBackgroundWakeWord() }
-
-        btnSendCommand.setOnClickListener { submitManualCommand() }
-        etManualCommand.setOnEditorActionListener { _, actionId, event ->
-            val isEnter = actionId == EditorInfo.IME_ACTION_SEND ||
-                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
-            if (isEnter) {
-                submitManualCommand()
-                true
-            } else {
-                false
-            }
-        }
-
-        setupHeader.setOnClickListener { toggleSetupPanel() }
-
-        btnGrantPermissions.setOnClickListener {
-            permissionLauncher.launch(requiredRuntimePermissions())
-        }
-        btnOpenAccessibility.setOnClickListener {
-            appendLog("Opening Android Accessibility Settings…")
-            SettingsHelper.openAccessibilitySettings(this)
-        }
-        btnOpenWriteSettings.setOnClickListener {
-            appendLog("Opening Modify System Settings permission…")
-            SettingsHelper.openWriteSettingsPermission(this)
-        }
-
-        btnSaveApiKey.setOnClickListener {
-            val key = etApiKey.text.toString().trim()
-            store.setApiKey(key)
-            refreshStatusBadges()
-            val msg = if (key.isNotEmpty()) {
-                "Gemini API key saved locally (gemini-2.5-flash active)."
-            } else {
-                "Key empty — running 100% offline engine."
-            }
-            appendLog(msg)
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-        }
-
-        btnClearApiKey.setOnClickListener {
-            etApiKey.setText("")
-            store.setApiKey("")
-            refreshStatusBadges()
-            appendLog("Gemini API key cleared. Switched to 100% Offline Engine.")
-            Toast.makeText(this, "API key cleared (Offline mode)", Toast.LENGTH_SHORT).show()
-        }
-
-        tabHistory.setOnClickListener { selectTab(TAB_HISTORY) }
-        tabFavorites.setOnClickListener { selectTab(TAB_FAVORITES) }
-        tabLog.setOnClickListener { selectTab(TAB_LOG) }
-
-        btnClearLog.setOnClickListener {
-            logLines.clear()
-            tvActivityLog.text = ""
-        }
-    }
-
-    private fun initSpeechAndTts() {
-        tts = TextToSpeech(this, this)
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
@@ -378,40 +399,234 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            ttsReady = true
-            configureTtsLanguage(store.getLocaleTag())
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    runOnUiThread {
-                        voiceOrbView.setMode(VoiceOrbView.Mode.SPEAKING)
-                        tvVoiceStatus.text = getString(R.string.status_speaking)
-                    }
-                }
+    private fun setupListeners() {
+        btnLangHi.setOnClickListener {
+            store.setLocaleTag("hi-IN")
+            applyLocaleUi("hi-IN")
+            syncVoiceStudioUi()
+            appendLog("Language switched to Hindi / Hinglish (hi-IN).")
+        }
+        btnLangEn.setOnClickListener {
+            store.setLocaleTag("en-IN")
+            applyLocaleUi("en-IN")
+            syncVoiceStudioUi()
+            appendLog("Language switched to English (en-IN).")
+        }
 
-                override fun onDone(utteranceId: String?) {
-                    runOnUiThread {
-                        if (!isListening) resetOrbToIdle()
-                    }
-                }
+        voiceOrbView.setOnClickListener {
+            if (isListening) stopVoiceListening() else startVoiceListening()
+        }
 
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    runOnUiThread {
-                        if (!isListening) resetOrbToIdle()
-                    }
+        btnToggleWakeWord.setOnClickListener { toggleBackgroundWakeWord() }
+
+        // Voice Studio listeners
+        voiceStudioHeader.setOnClickListener { toggleVoiceStudioPanel() }
+
+        btnCycleVoice.setOnClickListener {
+            val nextLabel = voiceEngine.cycleNextVoice(store.getLocaleTag())
+            syncVoiceStudioUi()
+            appendLog("Switched Alexa voice to: $nextLabel")
+            val preview = if (isHindiLocale()) {
+                "नमस्ते! मैं एलेक्सा हूँ। क्या यह नई आवाज़ आपको पसंद आई?"
+            } else {
+                "Hello! I'm Alexa. How does this voice sound to you?"
+            }
+            speakReply(preview)
+        }
+
+        btnTestVoice.setOnClickListener {
+            val preview = if (isHindiLocale()) {
+                "नमस्ते! मैं आपकी असिस्टेंट एलेक्सा हूँ। बताइए, आज मैं आपकी क्या मदद कर सकती हूँ?"
+            } else {
+                "Hi there! I'm Alexa, your personal voice assistant. How can I help you today?"
+            }
+            speakReply(preview)
+        }
+
+        seekPitch.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pitch = 0.75f + (progress / 100f)
+                tvPitchValue.text = String.format(Locale.US, "%.2fx", pitch)
+                if (fromUser) {
+                    store.setVoicePitch(pitch)
+                    store.setVoicePreset("custom")
+                    voiceEngine.applySettings(store.getLocaleTag())
+                    renderVoicePresetChips()
                 }
-            })
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        seekSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val rate = 0.75f + (progress / 100f)
+                tvSpeedValue.text = String.format(Locale.US, "%.2fx", rate)
+                if (fromUser) {
+                    store.setVoiceRate(rate)
+                    store.setVoicePreset("custom")
+                    voiceEngine.applySettings(store.getLocaleTag())
+                    renderVoicePresetChips()
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        rowContinuousMode.setOnClickListener {
+            val updated = !store.isContinuousMode()
+            store.setContinuousMode(updated)
+            syncVoiceStudioUi()
+            appendLog(
+                if (updated) "Continuous hands-free conversation enabled."
+                else "Continuous conversation turned off."
+            )
+        }
+
+        btnSendCommand.setOnClickListener { submitManualCommand() }
+        etManualCommand.setOnEditorActionListener { _, actionId, event ->
+            val isEnter = actionId == EditorInfo.IME_ACTION_SEND ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            if (isEnter) {
+                submitManualCommand()
+                true
+            } else {
+                false
+            }
+        }
+
+        setupHeader.setOnClickListener { toggleSetupPanel() }
+
+        btnGrantPermissions.setOnClickListener {
+            permissionLauncher.launch(requiredRuntimePermissions())
+        }
+        btnOpenAccessibility.setOnClickListener {
+            appendLog("Opening Android Accessibility Settings…")
+            SettingsHelper.openAccessibilitySettings(this)
+        }
+        btnOpenWriteSettings.setOnClickListener {
+            appendLog("Opening Modify System Settings permission…")
+            SettingsHelper.openWriteSettingsPermission(this)
+        }
+        btnSetDefaultAssistant.setOnClickListener {
+            openDefaultAssistantFlow()
+        }
+
+        btnSaveApiKey.setOnClickListener {
+            val key = etApiKey.text.toString().trim()
+            store.setApiKey(key)
+            refreshStatusBadges()
+            val msg = if (key.isNotEmpty()) {
+                "Gemini API key saved locally (gemini-2.5-flash active)."
+            } else {
+                "Key empty — running 100% offline engine."
+            }
+            appendLog(msg)
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+
+        btnClearApiKey.setOnClickListener {
+            etApiKey.setText("")
+            store.setApiKey("")
+            refreshStatusBadges()
+            appendLog("Gemini API key cleared. Switched to 100% Offline Engine.")
+            Toast.makeText(this, "API key cleared (Offline mode)", Toast.LENGTH_SHORT).show()
+        }
+
+        tabHistory.setOnClickListener { selectTab(TAB_HISTORY) }
+        tabFavorites.setOnClickListener { selectTab(TAB_FAVORITES) }
+        tabLog.setOnClickListener { selectTab(TAB_LOG) }
+
+        btnClearHistory.setOnClickListener {
+            store.clearHistory()
+            renderHistoryAndFavorites()
+            appendLog("Cleared all command history.")
+            Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show()
+        }
+
+        btnClearFavorites.setOnClickListener {
+            store.clearFavorites()
+            renderHistoryAndFavorites()
+            appendLog("Cleared all favorite commands.")
+            Toast.makeText(this, "Favorites cleared", Toast.LENGTH_SHORT).show()
+        }
+
+        btnClearLog.setOnClickListener {
+            logLines.clear()
+            tvActivityLog.text = ""
         }
     }
 
-    private fun configureTtsLanguage(localeTag: String) {
-        if (!ttsReady) return
-        val locale = Locale.forLanguageTag(localeTag)
-        val result = tts?.setLanguage(locale)
-        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            tts?.setLanguage(Locale("en", "IN"))
+    private fun openDefaultAssistantFlow() {
+        val roleIntent = SettingsHelper.createDefaultAssistantRoleIntent(this)
+        if (roleIntent != null) {
+            appendLog("Opening system Default Digital Assistant picker…")
+            try {
+                defaultAssistantLauncher.launch(roleIntent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        appendLog("Opening Default Voice Assistant settings…")
+        SettingsHelper.openDefaultAssistantSettings(this)
+    }
+
+    private fun syncVoiceStudioUi() {
+        tvActiveVoiceName.text = voiceEngine.activeVoiceDisplayName
+        val pitch = store.getVoicePitch()
+        val rate = store.getVoiceRate()
+        seekPitch.progress = ((pitch - 0.75f) * 100f).toInt().coerceIn(0, 60)
+        seekSpeed.progress = ((rate - 0.75f) * 100f).toInt().coerceIn(0, 60)
+        tvPitchValue.text = String.format(Locale.US, "%.2fx", pitch)
+        tvSpeedValue.text = String.format(Locale.US, "%.2fx", rate)
+        applyBadgeStyle(tvContinuousBadge, store.isContinuousMode(), R.string.badge_active, R.string.badge_off)
+        renderVoicePresetChips()
+    }
+
+    private fun renderVoicePresetChips() {
+        voicePresetsContainer.removeAllViews()
+        val activePreset = store.getVoicePreset()
+        val density = resources.displayMetrics.density
+        val padH = (14 * density).toInt()
+        val marginEnd = (8 * density).toInt()
+        val minHeightPx = (40 * density).toInt()
+        val font = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans)
+
+        for (preset in VoiceEngine.PRESETS) {
+            val selected = preset.id == activePreset
+            val chip = TextView(this).apply {
+                text = preset.label
+                textSize = 12f
+                typeface = font
+                gravity = Gravity.CENTER
+                minHeight = minHeightPx
+                setPadding(padH, 0, padH, 0)
+                if (selected) {
+                    setBackgroundResource(R.drawable.bg_segment_active)
+                    setTextColor(getColor(R.color.cyan_text_dark))
+                } else {
+                    setBackgroundResource(R.drawable.bg_chip_command)
+                    setTextColor(getColor(R.color.text_primary))
+                }
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    minHeightPx
+                ).apply { setMargins(0, 0, marginEnd, 0) }
+                setOnClickListener {
+                    voiceEngine.applyPreset(preset.id)
+                    syncVoiceStudioUi()
+                    appendLog("Voice style set to ${preset.label}.")
+                    val sample = if (isHindiLocale()) {
+                        "यह ${preset.label} स्टाइल की आवाज़ है।"
+                    } else {
+                        "This is the ${preset.label} voice style."
+                    }
+                    speakReply(sample)
+                }
+            }
+            voicePresetsContainer.addView(chip)
         }
     }
 
@@ -419,9 +634,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (text.isBlank()) return
         tvAssistantReply.visibility = View.VISIBLE
         tvAssistantReply.text = text
-        if (ttsReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "alexa_reply_${System.currentTimeMillis()}")
-        }
+        voiceEngine.speak(text)
     }
 
     private fun startVoiceListening() {
@@ -439,7 +652,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             return
         }
 
-        tts?.stop()
+        voiceEngine.stop()
         WakeWordService.pauseForForegroundMic(this)
         val localeTag = store.getLocaleTag()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -542,33 +755,79 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         lifecycleScope.launch {
             val plan = CommandBrain.process(trimmed, apiKey, localeTag)
-            val stamp = timeFormat.format(Date())
-            store.addHistory(trimmed, plan.source, stamp)
-            renderHistoryAndFavorites()
+            val isHistoryClear = plan.actions.any { it.type == "CLEAR_HISTORY" }
+            if (!isHistoryClear) {
+                store.addHistory(trimmed, plan.source, timeFormat.format(Date()))
+                renderHistoryAndFavorites()
+            }
 
             appendLog("Plan [${plan.source.uppercase(Locale.ROOT)}]: ${plan.actions.size} action(s) — \"${plan.speak}\"")
-            speakReply(plan.speak)
 
-            dispatchActions(plan.actions)
-
-            if (!ttsReady) {
-                voiceOrbView.postDelayed({ if (!isListening) resetOrbToIdle() }, 1200L)
+            val handledSpeech = dispatchActions(plan.actions)
+            if (!handledSpeech && plan.speak.isNotBlank()) {
+                speakReply(plan.speak)
+            } else if (!voiceEngine.isSpeaking) {
+                voiceOrbView.postDelayed({ if (!isListening) resetOrbToIdle() }, 900L)
             }
         }
     }
 
-    private fun dispatchActions(actions: List<AssistantAction>) {
-        if (actions.isEmpty()) return
+    private fun dispatchActions(actions: List<AssistantAction>): Boolean {
+        if (actions.isEmpty()) return false
+        var handledSpeech = false
+        val remaining = mutableListOf<AssistantAction>()
+
+        for (action in actions) {
+            when (action.type.uppercase(Locale.ROOT)) {
+                "CLEAR_HISTORY" -> {
+                    store.clearHistory()
+                    renderHistoryAndFavorites()
+                    appendLog("Cleared all command history.")
+                }
+                "CLEAR_FAVORITES" -> {
+                    store.clearFavorites()
+                    renderHistoryAndFavorites()
+                    appendLog("Cleared all favorite commands.")
+                }
+                "REPEAT_LAST" -> {
+                    voiceEngine.repeatLast(isHindiLocale())
+                    handledSpeech = true
+                }
+                "STOP_SPEAKING" -> {
+                    voiceEngine.stop()
+                    handledSpeech = true
+                }
+                "VOICE_CONTROL" -> {
+                    when (action.value.uppercase(Locale.ROOT)) {
+                        "NEXT_VOICE" -> {
+                            val label = voiceEngine.cycleNextVoice(store.getLocaleTag())
+                            appendLog("Switched voice to: $label")
+                        }
+                        "SLOWER" -> voiceEngine.adjustRate(-0.10f)
+                        "FASTER" -> voiceEngine.adjustRate(+0.10f)
+                    }
+                    syncVoiceStudioUi()
+                }
+                "DEVICE_SETTING" -> {
+                    if (action.value.equals("DEFAULT_ASSISTANT", ignoreCase = true)) {
+                        openDefaultAssistantFlow()
+                    } else {
+                        remaining.add(action)
+                    }
+                }
+                else -> remaining.add(action)
+            }
+        }
+
+        if (remaining.isEmpty()) return handledSpeech
 
         val service = AssistantService.instance
         if (service != null) {
-            service.executeActions(actions)
-            return
+            service.executeActions(remaining)
+            return handledSpeech
         }
 
-        // Accessibility Service is OFF: execute direct native actions right away,
-        // and clearly log guidance for Accessibility-exclusive UI actions.
-        for (action in actions) {
+        for (action in remaining) {
             when (action.type.uppercase(Locale.ROOT)) {
                 "DEVICE_SETTING" -> {
                     val res = SettingsHelper.executeSetting(this, action.value, action.extra)
@@ -596,11 +855,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
         }
+        return handledSpeech
     }
 
     private fun applyLocaleUi(localeTag: String) {
         val hindi = localeTag.lowercase(Locale.ROOT).startsWith("hi")
-        configureTtsLanguage(localeTag)
+        voiceEngine.applySettings(localeTag)
 
         if (hindi) {
             btnLangHi.setBackgroundResource(R.drawable.bg_segment_active)
@@ -634,14 +894,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "Torch Off" to "Torch band karo",
                 "Phone Silent" to "Phone silent karo",
                 "Volume Full" to "Sound full karo",
-                "Brightness Low" to "Brightness kam karo",
                 "6 AM Alarm" to "Subah 6 baje ka alarm lagao",
                 "5 Min Timer" to "5 minute ka timer lagao",
                 "YouTube Lo-Fi" to "YouTube par Lo-Fi music search karo",
                 "Wi-Fi" to "Wi-Fi on karo",
-                "Bluetooth" to "Bluetooth kholo",
-                "Screenshot" to "Screenshot lo",
-                "Notifications" to "Notification kholo"
+                "Default Assistant" to "Default assistant settings kholo",
+                "Clear History" to "Purani history delete karo",
+                "Screenshot" to "Screenshot lo"
             )
         } else {
             listOf(
@@ -649,14 +908,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "Torch Off" to "Turn off flashlight",
                 "Silent Mode" to "Set phone silent",
                 "Volume Max" to "Set volume full",
-                "Brightness Auto" to "Auto brightness",
                 "6 AM Alarm" to "Set alarm for 6 am",
                 "5 Min Timer" to "Set 5 minute timer",
                 "YouTube Lo-Fi" to "Search YouTube for Lo-Fi music",
                 "Wi-Fi" to "Open Wi-Fi settings",
-                "Bluetooth" to "Open Bluetooth settings",
-                "Screenshot" to "Take screenshot",
-                "Notifications" to "Open notifications"
+                "Default Assistant" to "Open default assistant settings",
+                "Clear History" to "Clear all history",
+                "Screenshot" to "Take screenshot"
             )
         }
 
@@ -673,7 +931,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 typeface = font
                 setTextColor(getColor(R.color.text_primary))
                 setBackgroundResource(R.drawable.bg_chip_command)
-                gravity = android.view.Gravity.CENTER
+                gravity = Gravity.CENTER
                 minHeight = minHeightPx
                 setPadding(padH, 0, padH, 0)
                 isClickable = true
@@ -681,13 +939,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     minHeightPx
-                ).apply {
-                    setMargins(0, 0, marginEnd, 0)
-                }
+                ).apply { setMargins(0, 0, marginEnd, 0) }
                 setOnClickListener { runCommand(command, sourceLabel = "chip") }
             }
             quickChipsContainer.addView(chip)
         }
+    }
+
+    private fun toggleVoiceStudioPanel() {
+        TransitionManager.beginDelayedTransition(contentContainer, AutoTransition().apply {
+            duration = 200L
+        })
+        isVoiceStudioExpanded = !isVoiceStudioExpanded
+        voiceStudioBody.visibility = if (isVoiceStudioExpanded) View.VISIBLE else View.GONE
+        ivVoiceStudioChevron.animate().rotation(if (isVoiceStudioExpanded) 180f else 0f).setDuration(200L).start()
     }
 
     private fun toggleSetupPanel() {
@@ -703,15 +968,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val permsGranted = areCorePermissionsGranted()
         val accessibilityActive = AssistantService.isConnected()
         val writeSettingsActive = SettingsHelper.canWriteSettings(this)
+        val defaultAssistantActive = SettingsHelper.isDefaultAssistant(this)
         val hasApiKey = store.getApiKey().isNotEmpty()
 
         applyBadgeStyle(tvPermBadge, permsGranted, R.string.badge_ready, R.string.badge_needed)
         applyBadgeStyle(tvAccessibilityBadge, accessibilityActive, R.string.badge_active, R.string.badge_off)
         applyBadgeStyle(tvWriteSettingsBadge, writeSettingsActive, R.string.badge_active, R.string.badge_off)
+        applyBadgeStyle(tvDefaultAssistantBadge, defaultAssistantActive, R.string.badge_active, R.string.badge_off)
 
-        val readyCount = listOf(permsGranted, accessibilityActive, writeSettingsActive).count { it }
-        val allReady = readyCount == 3
-        tvSetupSummary.text = "$readyCount/3 ready • ${if (hasApiKey) "Gemini Key Set" else "Offline Mode"}"
+        val readyCount = listOf(permsGranted, accessibilityActive, writeSettingsActive, defaultAssistantActive).count { it }
+        val allReady = readyCount == 4
+        tvSetupSummary.text = "$readyCount/4 ready • ${if (hasApiKey) "Gemini Key Set" else "Offline Mode"}"
         applyBadgeStyle(tvSetupPill, allReady, R.string.badge_ready, R.string.badge_needed)
 
         tvEngineBadge.text = getString(if (hasApiKey) R.string.engine_hybrid else R.string.engine_offline)
@@ -747,9 +1014,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun renderHistoryAndFavorites() {
         val inflater = LayoutInflater.from(this)
 
-        // History list
         val history = store.getHistory()
         historyItemsContainer.removeAllViews()
+        historyHeaderBar.visibility = if (history.isEmpty()) View.GONE else View.VISIBLE
+        tvHistoryCount.text = "${history.size} saved command(s)"
         emptyHistoryView.visibility = if (history.isEmpty()) View.VISIBLE else View.GONE
         for (item in history) {
             val row = inflater.inflate(R.layout.item_command_row, historyItemsContainer, false)
@@ -761,9 +1029,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             historyItemsContainer.addView(row)
         }
 
-        // Favorites list
         val favorites = store.getFavorites()
         favoritesItemsContainer.removeAllViews()
+        favoritesHeaderBar.visibility = if (favorites.isEmpty()) View.GONE else View.VISIBLE
+        tvFavoritesCount.text = "${favorites.size} pinned favorite(s)"
         emptyFavoritesView.visibility = if (favorites.isEmpty()) View.VISIBLE else View.GONE
         for (favCommand in favorites) {
             val row = inflater.inflate(R.layout.item_command_row, favoritesItemsContainer, false)
@@ -826,10 +1095,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return list.toTypedArray()
     }
 
-    private fun areCorePermissionsGranted(): Boolean {
-        return requiredRuntimePermissions().all { perm ->
-            ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
-        }
+    private fun areCorePermissionsGranted(): Boolean = requiredRuntimePermissions().all { perm ->
+        ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun isHindiLocale(): Boolean =
@@ -847,6 +1114,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     companion object {
+        const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
         private const val TAB_HISTORY = 0
         private const val TAB_FAVORITES = 1
         private const val TAB_LOG = 2
