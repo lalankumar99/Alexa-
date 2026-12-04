@@ -82,4 +82,24 @@ class CommandBrainTest {
         assertEquals("OPEN_APP", openApp.actions.first().type)
         assertEquals("Instagram", openApp.actions.first().value)
     }
+
+    @Test
+    fun `knows own name Alexa and parses wake word prefixed commands`() {
+        val identityHi = CommandBrain.parseOffline("तुम्हारा नाम क्या है", "hi-IN")
+        assertTrue(identityHi.speak.contains("एलेक्सा"))
+
+        val identityEn = CommandBrain.parseOffline("What is your name?", "en-IN")
+        assertTrue(identityEn.speak.contains("Alexa"))
+
+        val wakeOnly = CommandBrain.extractWakeWordCommand("एलेक्सा")
+        assertTrue(wakeOnly.first)
+        assertEquals("", wakeOnly.second)
+
+        val wakeWithCmd = CommandBrain.extractWakeWordCommand("Hey Alexa torch on karo")
+        assertTrue(wakeWithCmd.first)
+        assertEquals("torch on karo", wakeWithCmd.second)
+
+        val directWakeCmd = CommandBrain.parseOffline("एलेक्सा टॉर्च चालू करो", "hi-IN")
+        assertEquals("FLASHLIGHT_ON", directWakeCmd.actions.first().value)
+    }
 }

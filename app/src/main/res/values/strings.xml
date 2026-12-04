@@ -18,8 +18,14 @@
     <string name="status_listening_en">Listening… speak now</string>
     <string name="status_processing">Processing command…</string>
     <string name="status_speaking">Speaking response…</string>
-    <string name="transcript_placeholder_hi">Try: "Torch on karo", "Subah 6 baje ka alarm lagao", "YouTube par Lo-Fi search karo"</string>
-    <string name="transcript_placeholder_en">Try: "Turn on flashlight", "Set 5 minute timer", "Search YouTube for Lo-Fi music"</string>
+    <string name="transcript_placeholder_hi">बोलें: "एलेक्सा टॉर्च ऑन करो", "तुम्हारा नाम क्या है", "सुबह 6 बजे का अलार्म लगाओ"</string>
+    <string name="transcript_placeholder_en">Try: "Alexa turn on flashlight", "What is your name?", "Set 5 minute timer"</string>
+
+    <!-- Background Wake-Word Card -->
+    <string name="wake_card_title">Background \"Alexa\" Listener</string>
+    <string name="wake_card_subtitle_off">Call \"Alexa\" or \"एलेक्सा\" even when the app is in background</string>
+    <string name="btn_wake_start">Start Background Alexa</string>
+    <string name="btn_wake_stop">Stop Background Alexa</string>
 
     <!-- Engine Mode -->
     <string name="engine_offline">Offline Engine</string>

@@ -26,6 +26,12 @@ class CommandStore(context: Context) {
         prefs.edit().putString(KEY_LOCALE, localeTag).apply()
     }
 
+    fun isWakeWordEnabled(): Boolean = prefs.getBoolean(KEY_WAKE_WORD_ENABLED, false)
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE_WORD_ENABLED, enabled).apply()
+    }
+
     fun getHistory(): List<CommandHistoryItem> {
         val raw = prefs.getString(KEY_HISTORY, "[]").orEmpty()
         return try {
@@ -114,6 +120,7 @@ class CommandStore(context: Context) {
         private const val KEY_LOCALE = "voice_locale"
         private const val KEY_HISTORY = "command_history"
         private const val KEY_FAVORITES = "favorite_commands"
+        private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
         private const val MAX_HISTORY = 30
     }
 }

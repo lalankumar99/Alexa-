@@ -30,7 +30,8 @@ object CommandBrain {
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
 
     private const val SYSTEM_PROMPT = """
-You are Alexa, a fast, helpful native Android voice assistant for Hindi, Hinglish, and English users.
+You are Alexa (एलेक्सा), a friendly, self-aware native Android AI voice assistant for Hindi, Hinglish, and English users.
+You always know your name is Alexa (एलेक्सा) and can run in the background to respond when called by name.
 Return ONLY valid JSON matching this exact schema (no markdown, no explanation):
 {
   "speak": "short natural confirmation in the user's language (Hindi/Hinglish/English)",
@@ -177,10 +178,77 @@ Allowed ACTION_TYPE values:
         }
     }
 
+    private val WAKE_WORD_REGEX = Regex(
+        "(?i)(?:^|\\s)(?:hey\\s+|ok\\s+|okay\\s+|hi\\s+|hello\\s+|arey\\s+|are\\s+|suno\\s+|अरे\\s+|सुनो\\s+|हेलो\\s+|हाय\\s+|ओके\\s+)?(alexa|alexaa|alex|aleksa|eleksa|एलेक्सा|अलेक्सा|एलैक्सा|एलेक्स|अलेक्स)(?:[,.:!?\\s]+(.*))?$"
+    )
+
+    /**
+     * Checks if the spoken text calls Alexa by name (English, Hinglish, or Hindi Devanagari).
+     * Returns Pair(triggered = true/false, remainingCommandAfterWakeWord).
+     */
+    fun extractWakeWordCommand(rawSpeech: String): Pair<Boolean, String> {
+        val cleaned = rawSpeech.trim()
+        if (cleaned.isEmpty()) return Pair(false, "")
+        val match = WAKE_WORD_REGEX.find(cleaned) ?: return Pair(false, "")
+        val after = match.groupValues.getOrNull(2)?.trim().orEmpty()
+        return Pair(true, after)
+    }
+
     fun parseOffline(rawInput: String, localeTag: String = "hi-IN"): CommandPlan {
-        val original = normalizeDevanagariDigits(rawInput.trim())
+        val normalizedRaw = normalizeDevanagariDigits(rawInput.trim())
+        val wakeCheck = extractWakeWordCommand(normalizedRaw)
+        val rawLower = normalizedRaw.lowercase(Locale.ROOT)
+        val hindiHint = isHindi(localeTag) || containsDevanagari(normalizedRaw) || looksHinglish(rawLower)
+
+        // 0. Self-Awareness, Identity & Greetings ("tumhara naam kya hai", "who are you", "Alexa")
+        if (matchesAny(
+                rawLower,
+                "what is your name", "what's your name", "whats your name", "your name",
+                "who are you", "introduce yourself", "tumhara naam", "tera naam", "aapka naam",
+                "tum kaun ho", "aap kaun ho", "apna naam", "तुम्हारा नाम", "आपका नाम",
+                "तुम कौन हो", "आप कौन हो", "अपना नाम बताओ", "तेरा नाम"
+            )
+        ) {
+            val reply = if (hindiHint) {
+                "मेरा नाम एलेक्सा है। मैं आपकी असिस्टेंट हूँ — मुझे बैकग्राउंड में भी एलेक्सा कहकर बुला सकते हैं, मैं आपका हर काम कर दूँगी।"
+            } else {
+                "My name is Alexa. I'm your standalone Android voice assistant—call me anytime, even in the background, and I'll handle your tasks."
+            }
+            return CommandPlan(speak = reply, actions = emptyList())
+        }
+
+        // Pure wake-word call or greeting with no extra command ("Alexa", "Hey Alexa", "Hello Alexa", "एलेक्सा")
+        if (wakeCheck.first && wakeCheck.second.isEmpty()) {
+            val reply = if (hindiHint) {
+                "जी, मैं एलेक्सा बोल रही हूँ। बताइए क्या करना है?"
+            } else {
+                "Yes, I'm Alexa. How can I help you?"
+            }
+            return CommandPlan(speak = reply, actions = emptyList())
+        }
+
+        if (matchesAny(rawLower, "hello", "namaste", "namaskar", "good morning", "good evening", "नमस्ते", "नमस्कार", "हेलो") &&
+            rawLower.split(Regex("\\s+")).size <= 3
+        ) {
+            val reply = if (hindiHint) {
+                "नमस्ते! मैं एलेक्सा हूँ। बताइए क्या मदद करूँ?"
+            } else {
+                "Hello! I'm Alexa. What would you like me to do?"
+            }
+            return CommandPlan(speak = reply, actions = emptyList())
+        }
+
+        // If the user prefixed a real command with "Alexa ..." (e.g. "Alexa torch on karo"), strip the wake word
+        // unless the remaining text is only a trailing verb (e.g. "Hello Alexa type karo")
+        val trailingOnlyVerb = wakeCheck.second.lowercase(Locale.ROOT)
+            .matches(Regex("^(?:par\\s+|pe\\s+|पर\\s+)?(?:type\\s+karo|type|likho|click\\s+karo|tap\\s+karo|टाइप\\s*करो|लिखो|क्लिक\\s*करो)$"))
+        val original = if (wakeCheck.first && wakeCheck.second.isNotEmpty() && !trailingOnlyVerb) {
+            wakeCheck.second
+        } else {
+            normalizedRaw
+        }
         val lower = original.lowercase(Locale.ROOT)
-        val hindi = isHindi(localeTag) || containsDevanagari(original) || looksHinglish(lower)
+        val hindi = hindiHint || containsDevanagari(original) || looksHinglish(lower)
 
         // 1. Answer Incoming Call
         if (matchesAny(

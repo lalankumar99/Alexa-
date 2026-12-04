@@ -51,6 +51,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvVoiceStatus: TextView
     private lateinit var tvTranscript: TextView
     private lateinit var tvAssistantReply: TextView
+    private lateinit var tvWakeSubtitle: TextView
+    private lateinit var tvWakeBadge: TextView
+    private lateinit var btnToggleWakeWord: Button
     private lateinit var quickChipsContainer: LinearLayout
     private lateinit var etManualCommand: EditText
     private lateinit var btnSendCommand: ImageButton
@@ -103,7 +106,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val grantedCount = results.values.count { it }
         appendLog("Runtime permissions updated ($grantedCount/${results.size} granted).")
         refreshStatusBadges()
+        if (pendingStartWakeAfterPerm &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingStartWakeAfterPerm = false
+            WakeWordService.start(this)
+        } else {
+            pendingStartWakeAfterPerm = false
+        }
     }
+
+    private var pendingStartWakeAfterPerm: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -127,19 +140,31 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             appendLog(if (connected) "Accessibility Service active." else "Accessibility Service disconnected.")
             refreshStatusBadges()
         }
+        WakeWordService.onLogCallback = { message ->
+            appendLog(message)
+            renderHistoryAndFavorites()
+        }
+        WakeWordService.onStatusChanged = { _, _ ->
+            refreshWakeWordCard()
+        }
+        refreshWakeWordCard()
 
-        appendLog("Alexa initialized (${if (store.getApiKey().isNotEmpty()) "Gemini + Offline" else "100% Offline"}). Tap orb or a quick chip.")
+        appendLog("Alexa initialized (${if (store.getApiKey().isNotEmpty()) "Gemini + Offline" else "100% Offline"}). Say \"Alexa\" in background or tap orb.")
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatusBadges()
+        refreshWakeWordCard()
+        renderHistoryAndFavorites()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         AssistantService.onLogCallback = null
         AssistantService.onConnectionChanged = null
+        WakeWordService.onLogCallback = null
+        WakeWordService.onStatusChanged = null
         speechRecognizer?.destroy()
         speechRecognizer = null
         tts?.stop()
@@ -157,6 +182,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tvVoiceStatus = findViewById(R.id.tvVoiceStatus)
         tvTranscript = findViewById(R.id.tvTranscript)
         tvAssistantReply = findViewById(R.id.tvAssistantReply)
+        tvWakeSubtitle = findViewById(R.id.tvWakeSubtitle)
+        tvWakeBadge = findViewById(R.id.tvWakeBadge)
+        btnToggleWakeWord = findViewById(R.id.btnToggleWakeWord)
         quickChipsContainer = findViewById(R.id.quickChipsContainer)
         etManualCommand = findViewById(R.id.etManualCommand)
         btnSendCommand = findViewById(R.id.btnSendCommand)
@@ -220,6 +248,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 startVoiceListening()
             }
         }
+
+        btnToggleWakeWord.setOnClickListener { toggleBackgroundWakeWord() }
 
         btnSendCommand.setOnClickListener { submitManualCommand() }
         etManualCommand.setOnEditorActionListener { _, actionId, event ->
@@ -311,6 +341,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         val desc = speechErrorMessage(error)
                         tvVoiceStatus.text = desc
                         appendLog("SpeechRecognizer error: $desc")
+                        WakeWordService.resumeAfterForegroundMic(this@MainActivity)
                         voiceOrbView.postDelayed({
                             if (!isListening) resetOrbToIdle()
                         }, 1600L)
@@ -318,6 +349,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                     override fun onResults(results: Bundle?) {
                         isListening = false
+                        WakeWordService.resumeAfterForegroundMic(this@MainActivity)
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val spoken = matches?.firstOrNull()?.trim().orEmpty()
                         if (spoken.isNotEmpty()) {
@@ -408,6 +440,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
 
         tts?.stop()
+        WakeWordService.pauseForForegroundMic(this)
         val localeTag = store.getLocaleTag()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -426,6 +459,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             appendLog("Listening ($localeTag)…")
         } catch (e: Exception) {
             isListening = false
+            WakeWordService.resumeAfterForegroundMic(this)
             appendLog("Could not start SpeechRecognizer: ${e.localizedMessage}")
             resetOrbToIdle()
         }
@@ -434,7 +468,50 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun stopVoiceListening() {
         isListening = false
         speechRecognizer?.stopListening()
+        WakeWordService.resumeAfterForegroundMic(this)
         resetOrbToIdle()
+    }
+
+    private fun toggleBackgroundWakeWord() {
+        if (WakeWordService.isRunning) {
+            WakeWordService.stop(this)
+            refreshWakeWordCard()
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            pendingStartWakeAfterPerm = true
+            permissionLauncher.launch(requiredRuntimePermissions())
+            appendLog("Grant microphone permission to enable Background Alexa.")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingStartWakeAfterPerm = true
+            permissionLauncher.launch(requiredRuntimePermissions())
+            return
+        }
+        WakeWordService.start(this)
+        refreshWakeWordCard()
+    }
+
+    private fun refreshWakeWordCard() {
+        val active = WakeWordService.isRunning
+        applyBadgeStyle(tvWakeBadge, active, R.string.badge_active, R.string.badge_off)
+        if (active) {
+            tvWakeSubtitle.text = WakeWordService.currentStateLabel
+            btnToggleWakeWord.text = getString(R.string.btn_wake_stop)
+            btnToggleWakeWord.setBackgroundResource(R.drawable.bg_cyan_outline_button)
+            btnToggleWakeWord.setTextColor(getColor(R.color.cyan_accent))
+        } else {
+            tvWakeSubtitle.text = getString(R.string.wake_card_subtitle_off)
+            btnToggleWakeWord.text = getString(R.string.btn_wake_start)
+            btnToggleWakeWord.setBackgroundResource(R.drawable.bg_cyan_button)
+            btnToggleWakeWord.setTextColor(getColor(R.color.cyan_text_dark))
+        }
     }
 
     private fun resetOrbToIdle() {
@@ -742,6 +819,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             list.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         return list.toTypedArray()
     }
